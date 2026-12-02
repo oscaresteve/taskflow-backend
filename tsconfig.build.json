@@ -1,0 +1,13 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    // `rewriteRelativeImportExtensions` solo reescribe el `.ts` de los imports relativos a `.js`
+    // cuando tsc emite de verdad, así que el build necesita `noEmit: false`. El tsconfig de la raíz
+    // se queda en `noEmit: true` porque allí solo comprueba tipos.
+    "noEmit": false,
+    "outDir": "./dist",
+    "rootDir": "./src",
+    "sourceMap": true
+  },
+  "include": ["src/**/*.ts"]
+}
