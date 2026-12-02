@@ -74,7 +74,7 @@ workspacesRouter.patch(
   workspacesController.reactivate,
 );
 
-// 6. Avatar del workspace (subida vía URL prefirmada a S3/MinIO/R2)
+// 6. Avatar del workspace (subida vía URL prefirmada al bucket S3: MinIO en dev, Neon en prod)
 // POST   /workspaces/:workspaceSlug/avatar/upload-url  -> pide la URL prefirmada de subida
 // PUT    /workspaces/:workspaceSlug/avatar             -> confirma que el archivo ya se subió
 // DELETE /workspaces/:workspaceSlug/avatar             -> quita el avatar actual

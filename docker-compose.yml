@@ -29,7 +29,7 @@ services:
       timeout: 3s
       retries: 10
 
-  # MinIO habla la misma API que S3, así el código de storage no cambia entre dev y prod (Cloudflare R2).
+  # MinIO habla la misma API que S3, así el código de storage no cambia entre dev y prod (Neon Object Storage).
   minio:
     image: quay.io/minio/minio:latest
     command: server /data --console-address ":9001"

@@ -12,13 +12,15 @@ Quería un stack de backend consolidado, usado en empresas grandes, para que el 
 
 Prisma es un ORM moderno y muy conocido en el ecosistema TypeScript. En producción la base de datos correrá en Neon (ya lo había usado antes): tiene capa gratuita y, aunque en el plan Free la compute escala a cero a los 5 minutos de inactividad, el arranque en frío es de unos cientos de milisegundos — imperceptible al abrir la demo, y a otra escala que los ~50 s que tarda en despertar un backend dormido en un free tier de contenedores. Importa porque el proyecto tiene que estar disponible en el portfolio en cualquier momento. En local, dos contenedores Postgres separados vía Docker Compose: uno para desarrollo y otro exclusivo para tests, para no machacar los datos de desarrollo cada vez que corre la suite.
 
-### Almacenamiento de archivos: Cloudflare R2 (prod) + MinIO (dev)
+### Almacenamiento de archivos: Neon Object Storage (prod) + MinIO (dev)
 
-Cloudflare R2 en producción y MinIO en desarrollo, ambos compatibles con la API de S3.
+Neon Object Storage en producción y MinIO en desarrollo, ambos compatibles con la API de S3.
 
-**Por qué:** R2 usa la API de S3 (conocida, con capa gratuita ideal para un portfolio) y MinIO habla esa misma API, así el código de storage no cambia entre entornos y todo se puede levantar en local vía Docker.
+**Por qué:** la API de S3 es la conocida y MinIO la habla igual, así que el código de storage no cambia entre entornos y todo se puede levantar en local vía Docker. Neon añade que es el mismo proveedor que ya sirve la base de datos: una cuenta, una credencial y un panel, en vez de un segundo proveedor que mantener solo para los avatares. Object Storage está en GA desde septiembre de 2026 y su capa gratuita (5 GB) sobra de largo para lo que sube la demo.
 
-**Subida de archivos: URL prefirmada (presigned URL), no proxy por el backend.** El backend expone un endpoint que devuelve una URL de `PutObject` firmada; el cliente sube el archivo directo al bucket (R2 o MinIO) y el backend nunca ve los bytes del archivo pasar por su memoria/ancho de banda.
+**Por qué Neon y no Cloudflare R2:** R2 fue la elección inicial y es un producto más maduro, pero obliga a configurar producción al revés que desarrollo en dos sitios. `S3_FORCE_PATH_STYLE` tendría que pasar a `false`, porque MinIO y Neon exigen path-style y R2 usa virtual-hosted-style; y la URL pública dejaría de ser `endpoint/bucket/key` para ser un host aparte (`r2.dev` o un dominio propio). Con Neon las dos variables tienen la misma forma en local y en producción, que es precisamente donde se cometen los errores de configuración que no dan la cara hasta el despliegue. El precio es depender de un producto más nuevo.
+
+**Subida de archivos: URL prefirmada (presigned URL), no proxy por el backend.** El backend expone un endpoint que devuelve una URL de `PutObject` firmada; el cliente sube el archivo directo al bucket (Neon o MinIO) y el backend nunca ve los bytes del archivo pasar por su memoria/ancho de banda.
 
 **Por qué:** aunque el primer caso de uso (avatar de workspace) es un archivo pequeño donde un proxy por el backend sería igual de simple, el sistema de storage se diseña una vez para todos los casos de uso futuros (adjuntos de tareas, que sí pueden ser archivos grandes), y ahí la URL prefirmada escala mejor. Requiere configurar CORS en el bucket y validar el archivo con condiciones en la policy de la URL firmada en vez de leerlo en el backend, pero evita que el servidor sea un cuello de botella de ancho de banda para subidas.
 

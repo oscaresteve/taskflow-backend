@@ -10,7 +10,7 @@ Aquí solo está el "cómo", y lo que rompe si se hace de otra forma.
 | Frontend      | Vercel              | `taskflow.oscaresteve.dev`     |
 | Backend       | Railway (o similar) | `taskflow-api.oscaresteve.dev` |
 | Base de datos | Neon                | —                              |
-| Archivos      | Cloudflare R2       | dominio público del bucket     |
+| Archivos      | Neon Object Storage | `<endpoint>/<bucket>`          |
 
 ## El backend necesita un subdominio propio, no la URL de la plataforma
 
@@ -50,25 +50,25 @@ esta tabla es solo lo que cambia en producción.
 | `JWT_ACCESS_EXPIRES_IN`  | `15m`                                                            |
 | `JWT_REFRESH_EXPIRES_IN` | `30d`                                                            |
 | `CORS_ORIGIN`            | `https://taskflow.oscaresteve.dev`                               |
-| `S3_ENDPOINT`            | endpoint S3 de R2 (`https://<account>.r2.cloudflarestorage.com`) |
-| `S3_REGION`              | `auto`                                                           |
-| `S3_ACCESS_KEY_ID`       | token de API de R2                                               |
-| `S3_SECRET_ACCESS_KEY`   | token de API de R2                                               |
-| `S3_BUCKET_NAME`         | nombre del bucket de R2, ver la nota                                          |
-| `S3_FORCE_PATH_STYLE`    | **`false`**                                                      |
-| `S3_PUBLIC_URL_BASE`     | dominio público del bucket                                       |
+| `S3_ENDPOINT`            | el `AWS_ENDPOINT_URL_S3` que da Neon                             |
+| `S3_REGION`              | la región del bucket, p. ej. `eu-central-1`                      |
+| `S3_ACCESS_KEY_ID`       | credencial de Neon (la misma que respalda la base de datos)      |
+| `S3_SECRET_ACCESS_KEY`   | credencial de Neon                                               |
+| `S3_BUCKET_NAME`         | nombre del bucket de Neon, ver la nota                           |
+| `S3_FORCE_PATH_STYLE`    | **`true`** — Neon exige path-style, igual que MinIO              |
+| `S3_PUBLIC_URL_BASE`     | `${S3_ENDPOINT}/${S3_BUCKET_NAME}`                               |
 
 Tres merecen atención porque son las que se olvidan:
 
 - **`NODE_ENV=production`.** `cookies.ts` deriva `secure` de aquí (`env.NODE_ENV !== "development"`).
   Si se queda en `development`, las cookies salen sin `Secure` sobre HTTPS.
-- **`S3_FORCE_PATH_STYLE=false`.** En local va a `true` porque MinIO necesita path-style
-  (`host/bucket/key`); R2 usa virtual-hosted-style. Es el valor por defecto del esquema, así que
-  basta con no copiarla del `.env` local.
-- **`S3_PUBLIC_URL_BASE`.** `buildPublicUrl()` en `src/shared/storage/storage.service.ts` compone
-  `${S3_PUBLIC_URL_BASE}/${key}`. El endpoint S3 de R2 **no** sirve objetos públicos: hace falta
-  habilitar el subdominio `r2.dev` del bucket o ponerle un dominio propio. Si se deja apuntando al
-  endpoint S3, todo lo subido sale roto.
+- **`S3_FORCE_PATH_STYLE=true`.** Neon usa path-style (`host/bucket/key`), igual que MinIO en local,
+  así que esta variable vale lo mismo en los dos entornos. Ojo: el valor por defecto del esquema es
+  `false`, así que hay que ponerla explícitamente.
+- **El bucket tiene que declararse `public_read`.** `buildPublicUrl()` en
+  `src/shared/storage/storage.service.ts` compone `${S3_PUBLIC_URL_BASE}/${key}`, y el navegador pide
+  esa URL sin credenciales. Un bucket `private` exige firmar cada lectura, y los avatares saldrían
+  rotos.
 
 **El nombre del bucket, antes de crearlo.** En local se llama `taskflow-avatars` porque los avatares de
 workspace fueron el primer caso de uso, pero el storage no se queda ahí: los adjuntos de tareas van al
@@ -149,8 +149,10 @@ responde".
 
 1. **Neon.** Crear el proyecto y copiar la cadena de conexión con `sslmode=require`.
 2. **Migraciones.** `DATABASE_URL="<Neon>" pnpm exec prisma migrate deploy`.
-3. **R2.** Crear el bucket (ver la nota del nombre más abajo), generar el token de API y habilitar
-   el dominio público (`r2.dev` o uno propio) — de ahí sale `S3_PUBLIC_URL_BASE`.
+3. **Object Storage.** Declarar el bucket en `neon.ts` como `public_read` (ver la nota del nombre
+   más abajo) y aplicarlo con `neon deploy`. Las credenciales se sacan con `neon env pull`, que las
+   escribe como `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_ENDPOINT_URL_S3` y `AWS_REGION`:
+   hay que copiarlas a los nombres `S3_*` que usa el proyecto.
 4. **Railway.** Conectar el repo, build `pnpm build`, start `pnpm start`, health check
    `/api/health`, y las variables de la tabla de arriba. **Una sola instancia, autoescalado
    desactivado** (ver más abajo).

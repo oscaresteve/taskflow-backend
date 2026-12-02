@@ -28,7 +28,7 @@ Si vas a tocar el código, mejor los pasos de uno en uno, que es el resto de est
 - **Zod** para validar lo que llega en `body`/`params`/`query`
 - **JWT** (access + refresh token) para la autenticación, y **bcrypt** para las contraseñas
 - **socket.io** para los eventos en tiempo real (tablero, comentarios, notificaciones)
-- **S3** para los archivos subidos: **Cloudflare R2** en producción y **MinIO** en local, que habla la misma API
+- **S3** para los archivos subidos: **Neon Object Storage** en producción y **MinIO** en local, que habla la misma API
 - **Vitest** + **Supertest** para los tests de integración
 - **Docker Compose** para levantar Postgres y MinIO en local (de cada uno, una instancia para desarrollo y otra para los tests)
 
@@ -61,7 +61,7 @@ Las valida zod al arrancar (`src/config/env.ts`), de forma que si falta alguna o
 - `BCRYPT_SALT_ROUNDS` tiene que estar entre 10 y 15.
 - `JWT_ACCESS_SECRET` y `JWT_REFRESH_SECRET` tienen que tener mínimo 32 caracteres, y ser distintos entre sí. En local no hace falta que sean nada especial, solo texto largo.
 - `CORS_ORIGIN` es el origen del frontend (`http://localhost:3000`). Lo usan el `cors()` de Express y, por separado, el servidor de socket.io, porque el handshake de Engine.IO no pasa por los middlewares de Express. Admite un solo origen, no una lista.
-- Las `S3_*` apuntan al MinIO de Docker. `S3_FORCE_PATH_STYLE` va a `true` en local porque MinIO necesita path-style; R2 y S3 usan virtual-hosted-style.
+- Las `S3_*` apuntan al MinIO de Docker. `S3_FORCE_PATH_STYLE` va a `true` porque MinIO necesita path-style (`host/bucket/key`), y en producción vale lo mismo: Neon Object Storage también lo exige.
 
 Para los valores de producción, mira [`docs/despliegue.md`](./docs/despliegue.md).
 
@@ -254,7 +254,7 @@ pnpm test:watch  # en modo watch
 Los tests son de integración: levantan la app de Express de verdad y le hacen peticiones HTTP con Supertest, usando el contenedor de Postgres dedicado a tests (`localhost:5433`, ver `pnpm db:up`). Antes de cada test se borran todas las filas de todas las tablas, así que cada test empieza siempre con la base de datos vacía.
 ## Despliegue
 
-En producción el frontend va en Vercel, el backend en un servicio con dominio propio, la base de datos en Neon y los archivos subidos en Cloudflare R2. Todo está en [`docs/despliegue.md`](./docs/despliegue.md): variables de cada entorno, por qué el backend necesita un subdominio del mismo dominio que el frontend (si no, el login no funciona), y el checklist de lo que falta resolver antes del primer despliegue.
+En producción el frontend va en Vercel, el backend en un servicio con dominio propio, y tanto la base de datos como los archivos subidos en Neon. Todo está en [`docs/despliegue.md`](./docs/despliegue.md): variables de cada entorno, por qué el backend necesita un subdominio del mismo dominio que el frontend (si no, el login no funciona), y el checklist de lo que falta resolver antes del primer despliegue.
 
 ## Documentación
 
