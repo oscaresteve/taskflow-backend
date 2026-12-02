@@ -12,6 +12,13 @@ const envSchema = z.object({
   JWT_REFRESH_SECRET: z.string().min(32),
   JWT_REFRESH_EXPIRES_IN: z.string(),
   CORS_ORIGIN: z.string().min(1),
+  // Sin esto las cookies son host-only y solo las recibe la API. El servidor de Next corre en otro
+  // subdominio y necesita leerlas para renovar el access token, así que en producción se emiten
+  // para el dominio padre (`.oscaresteve.dev`). En local se deja vacía: localhost no tiene uno.
+  COOKIE_DOMAIN: z
+    .string()
+    .optional()
+    .transform((value) => (value && value.length > 0 ? value : undefined)),
   S3_ENDPOINT: z.string().min(1),
   S3_REGION: z.string().min(1),
   S3_ACCESS_KEY_ID: z.string().min(1),
