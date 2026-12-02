@@ -50,6 +50,10 @@ esta tabla es solo lo que cambia en producción.
 | `JWT_ACCESS_EXPIRES_IN`  | `15m`                                                            |
 | `JWT_REFRESH_EXPIRES_IN` | `30d`                                                            |
 | `CORS_ORIGIN`            | `https://taskflow.oscaresteve.dev`                               |
+| `RATE_LIMIT_WINDOW_MS`   | `900000` (15 min)                                                |
+| `RATE_LIMIT_MAX`         | `600` — ver la nota                                              |
+| `AUTH_RATE_LIMIT_WINDOW_MS` | `900000`                                                      |
+| `AUTH_RATE_LIMIT_MAX`    | `20`                                                             |
 | `S3_ENDPOINT`            | el `AWS_ENDPOINT_URL_S3` que da Neon                             |
 | `S3_REGION`              | la región del bucket, p. ej. `eu-central-1`                      |
 | `S3_ACCESS_KEY_ID`       | credencial de Neon (la misma que respalda la base de datos)      |
@@ -58,7 +62,7 @@ esta tabla es solo lo que cambia en producción.
 | `S3_FORCE_PATH_STYLE`    | **`true`** — Neon exige path-style, igual que MinIO              |
 | `S3_PUBLIC_URL_BASE`     | `${S3_ENDPOINT}/${S3_BUCKET_NAME}`                               |
 
-Cuatro merecen atención porque son las que se olvidan:
+Cinco merecen atención porque son las que se olvidan:
 
 - **`NODE_ENV=production`.** `cookies.ts` deriva `secure` de aquí (`env.NODE_ENV !== "development"`).
   Si se queda en `development`, las cookies salen sin `Secure` sobre HTTPS.
@@ -68,6 +72,12 @@ Cuatro merecen atención porque son las que se olvidan:
   verificar el certificado**: dejarlo en `require` significa que una actualización de dependencias
   degrada la conexión en silencio. Ponerlo explícito fija el comportamiento y quita el aviso de
   arranque.
+- **Los cuatro límites de rate limiting, aunque tengan valor por defecto.** Los defaults del esquema
+  son 100 peticiones por IP cada 15 minutos, pensados para una API que se llama a mano, no para un
+  frontend SPA: una sola pantalla del tablero dispara decenas de peticiones, así que un visitante
+  normal empezaría a ver `429` a los pocos minutos. `600` deja holgura de sobra para alguien que
+  navega y sigue acotando el abuso. El de `auth` va aparte y más bajo (`20`) porque protege de la
+  fuerza bruta, y nadie inicia sesión veinte veces en un cuarto de hora.
 - **`S3_FORCE_PATH_STYLE=true`.** Neon usa path-style (`host/bucket/key`), igual que MinIO en local,
   así que esta variable vale lo mismo en los dos entornos. Ojo: el valor por defecto del esquema es
   `false`, así que hay que ponerla explícitamente.
