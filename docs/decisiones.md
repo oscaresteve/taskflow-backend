@@ -104,6 +104,13 @@ Frontend en Vercel bajo `taskflow.oscaresteve.dev`, y backend en un servicio de 
 
 **Por qué el backend lleva dominio propio y no la URL que da la plataforma:** las cookies de sesión se emiten con `sameSite: "lax"`, que es el valor correcto para una aplicación como esta (no necesita que terceros sitios manden la cookie), pero exige que frontend y backend sean _same-site_. Dos subdominios de `oscaresteve.dev` lo son; `taskflow.vercel.app` y `taskflow-api.up.railway.app` no, porque son dominios registrables distintos, y ahí el navegador descarta la cookie y el login deja de funcionar. Poner el subdominio cuesta un `CNAME` y evita tener que relajar las cookies a `sameSite: "none"`.
 
+**Y además hay que emitirlas para el dominio padre** (`COOKIE_DOMAIN=.oscaresteve.dev`). Ser
+_same-site_ basta para que el navegador mande la cookie a la API, pero una cookie sin atributo
+`domain` es _host-only_: solo la recibe el host que la emitió. El servidor de Next, que corre en el
+subdominio del frontend, la necesita para renovar el access token, y sin `domain` nunca le llega. El
+coste es que la cookie pasa a ser visible para todos los subdominios de `oscaresteve.dev`, asumible
+aquí porque el dominio es de un solo proyecto.
+
 El detalle de cada variable, y lo que falta resolver antes del primer despliegue, está en [`despliegue.md`](./despliegue.md).
 
 ### Gestor de paquetes: pnpm (obligatorio)

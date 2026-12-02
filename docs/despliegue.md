@@ -36,7 +36,7 @@ distintos de verdad, el cambio obligatorio es `sameSite: "none"` + `secure: true
 
 ## Variables de entorno
 
-Las 20 que valida `src/config/env.ts`. La plantilla con los valores de local está en `.env.example`;
+Las 21 que valida `src/config/env.ts`. La plantilla con los valores de local está en `.env.example`;
 esta tabla es solo lo que cambia en producción.
 
 | Variable                 | Producción                                                       |
@@ -50,6 +50,7 @@ esta tabla es solo lo que cambia en producción.
 | `JWT_ACCESS_EXPIRES_IN`  | `15m`                                                            |
 | `JWT_REFRESH_EXPIRES_IN` | `30d`                                                            |
 | `CORS_ORIGIN`            | `https://taskflow.oscaresteve.dev`                               |
+| `COOKIE_DOMAIN`          | `.oscaresteve.dev` — **con el punto**; ver la nota               |
 | `RATE_LIMIT_WINDOW_MS`   | `900000` (15 min)                                                |
 | `RATE_LIMIT_MAX`         | `600` — ver la nota                                              |
 | `AUTH_RATE_LIMIT_WINDOW_MS` | `900000`                                                      |
@@ -62,10 +63,15 @@ esta tabla es solo lo que cambia en producción.
 | `S3_FORCE_PATH_STYLE`    | **`true`** — Neon exige path-style, igual que MinIO              |
 | `S3_PUBLIC_URL_BASE`     | `${S3_ENDPOINT}/${S3_BUCKET_NAME}`                               |
 
-Cinco merecen atención porque son las que se olvidan:
+Seis merecen atención porque son las que se olvidan:
 
 - **`NODE_ENV=production`.** `cookies.ts` deriva `secure` de aquí (`env.NODE_ENV !== "development"`).
   Si se queda en `development`, las cookies salen sin `Secure` sobre HTTPS.
+- **`COOKIE_DOMAIN=.oscaresteve.dev`.** Sin ella las cookies salen *host-only* y el navegador solo
+  las manda a `taskflow-api.oscaresteve.dev`. Las peticiones del navegador a la API funcionarían
+  igual, así que el síntoma engaña: **el login devuelve 200 y aun así la aplicación te deja en la
+  pantalla de entrada**, porque el servidor de Next corre en el otro subdominio y nunca ve la cookie
+  para renovar el token. En local se deja vacía, que `localhost` no tiene dominio padre.
 - **`sslmode=verify-full`, y la cadena directa, no la del pooler.** Directa porque `migrate deploy`
   usa advisory locks, que el pooler en modo transacción no sostiene. Y `verify-full` porque hoy `pg`
   trata `require` como alias suyo, pero en `pg` v9 pasará a la semántica de libpq, que cifra **sin
