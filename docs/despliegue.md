@@ -68,7 +68,14 @@ Tres merecen atención porque son las que se olvidan:
 - **El bucket tiene que declararse `public_read`.** `buildPublicUrl()` en
   `src/shared/storage/storage.service.ts` compone `${S3_PUBLIC_URL_BASE}/${key}`, y el navegador pide
   esa URL sin credenciales. Un bucket `private` exige firmar cada lectura, y los avatares saldrían
-  rotos.
+  rotos. Da `403 AccessDenied` sobre una URL que, con firma, devuelve el objeto perfectamente: si las
+  subidas van bien pero las imágenes no se ven, es esto y no la URL.
+
+La ruta de subida está **verificada contra Neon real**, no solo deducida de la documentación: la URL
+prefirmada de `PutObject` viaja con `content-length` en `X-Amz-SignedHeaders` y Neon la respeta, así
+que `getUploadUrl` no necesita ningún ajuste. Y la propiedad que busca ese diseño se mantiene: un
+`PUT` de un tamaño distinto al firmado se rechaza con un 403, de modo que esos bytes nunca llegan al
+bucket.
 
 **El bucket se llama `taskflow-uploads` en los tres entornos** (`taskflow-uploads-test` para la suite).
 Se llamó `taskflow-avatars` al principio, porque los avatares de workspace fueron el primer caso de uso,
