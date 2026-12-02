@@ -45,6 +45,8 @@ Each domain lives under `src/modules/<name>/` (`auth`, `users`, `workspaces`, `w
 
 Prisma model/enum types (`Workspace`, `Task`, `WorkspaceRole`, ...) are imported from the single shared `src/shared/types/prisma.types.ts`, which re-exports them from `src/prisma/generated/prisma`. Modules used to each have their own local `types/<name>.types.ts` re-export file; that's been centralized — don't reintroduce a per-module one, add the type/enum to the shared file instead if it's missing.
 
+`GET /api/health` is the one route outside this layout: `src/routes/health.routes.ts` is a bare router mounted in `src/app.ts` **before `apiLimiter`** and outside the domain router. It has no service or repository and deliberately doesn't touch the database — the platform polls it every few seconds to decide whether the deploy is alive, so rate-limiting it would return a `429` and a DB hiccup would take the deploy down.
+
 Routes → controller → service → repository is a one-way dependency chain; don't skip layers (e.g. no calling `prisma` from a controller, no HTTP concerns in a service).
 
 ### Request validation
