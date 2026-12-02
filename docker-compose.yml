@@ -75,8 +75,8 @@ services:
     entrypoint: >
       sh -c "
       mc alias set local http://minio:9000 minioadmin minioadmin123 &&
-      mc mb --ignore-existing local/taskflow-avatars &&
-      mc anonymous set download local/taskflow-avatars
+      mc mb --ignore-existing local/taskflow-uploads &&
+      mc anonymous set download local/taskflow-uploads
       "
 
   minio-test-init:
@@ -88,8 +88,8 @@ services:
     entrypoint: >
       sh -c "
       mc alias set local http://minio-test:9000 minioadmin minioadmin123 &&
-      mc mb --ignore-existing local/taskflow-avatars-test &&
-      mc anonymous set download local/taskflow-avatars-test
+      mc mb --ignore-existing local/taskflow-uploads-test &&
+      mc anonymous set download local/taskflow-uploads-test
       "
 
 volumes:

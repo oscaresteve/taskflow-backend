@@ -70,14 +70,18 @@ Tres merecen atención porque son las que se olvidan:
   esa URL sin credenciales. Un bucket `private` exige firmar cada lectura, y los avatares saldrían
   rotos.
 
-**El nombre del bucket, antes de crearlo.** En local se llama `taskflow-avatars` porque los avatares de
-workspace fueron el primer caso de uso, pero el storage no se queda ahí: los adjuntos de tareas van al
-mismo sitio, y es justamente la razón de haber diseñado la subida con URL prefirmada en vez de un proxy
-por el backend (está en [`decisiones.md`](./decisiones.md)). Al crear el bucket de producción conviene
-darle un nombre que no mienta, tipo `taskflow` o `taskflow-uploads`, porque renombrarlo más tarde
-obliga a mover los objetos y a reescribir las `key` guardadas en base de datos. Los dos entornos no
-tienen por qué coincidir: el nombre viaja en `S3_BUCKET_NAME` y las `key` que guarda la aplicación son
-relativas al bucket.
+**El bucket se llama `taskflow-uploads` en los tres entornos** (`taskflow-uploads-test` para la suite).
+Se llamó `taskflow-avatars` al principio, porque los avatares de workspace fueron el primer caso de uso,
+pero el nombre ya mentía: las `key` son `users/<id>/...` y `workspaces/<id>/...`, es decir, el bucket está
+particionado por la entidad dueña y no por el tipo de contenido, y los adjuntos de tareas entrarán ahí
+mismo como `tasks/<id>/...` — que es justamente la razón de haber diseñado la subida con URL prefirmada
+en vez de un proxy por el backend (está en [`decisiones.md`](./decisiones.md)).
+
+Los entornos no tendrían por qué coincidir, porque el nombre viaja en `S3_BUCKET_NAME` y las `key` son
+relativas al bucket, pero compartirlo es deliberado: `S3_BUCKET_NAME` y `S3_PUBLIC_URL_BASE` tienen así
+la misma forma en local y en producción, por el mismo motivo que `S3_FORCE_PATH_STYLE`. Y conviene
+acertar a la primera: renombrar un bucket con objetos dentro obliga a moverlos y a reescribir las `key`
+guardadas en base de datos.
 
 En el frontend (Vercel) solo hay una variable: `NEXT_PUBLIC_API_URL=https://taskflow-api.oscaresteve.dev/api`.
 El sufijo `/api` va incluido; `src/lib/config/env.ts` deriva de ahí el origen pelado para el socket.
