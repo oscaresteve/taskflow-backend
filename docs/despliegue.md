@@ -82,56 +82,82 @@ relativas al bucket.
 En el frontend (Vercel) solo hay una variable: `NEXT_PUBLIC_API_URL=https://taskflow-api.oscaresteve.dev/api`.
 El sufijo `/api` va incluido; `src/lib/config/env.ts` deriva de ahí el origen pelado para el socket.
 
-## Checklist antes del primer despliegue
+## Lo que hacía falta en el código (resuelto)
 
-Ninguno de estos cinco puntos está resuelto todavía en el código. Están aquí con la solución concreta
-para no tener que volver a descubrirlos.
+Cuatro de los cinco puntos que bloqueaban el primer despliegue ya están en el código; el quinto se
+cerró decidiendo que no hacía falta. Quedan aquí porque la razón de cada decisión sigue importando.
 
-### 1. El seed borra la base de datos sin ninguna guarda — resolver antes de sembrar producción
+### 1. La seed ya no puede borrar producción por accidente
 
-`main()` llama a `resetDatabase()` (`src/prisma/seed.ts`) sin comprobar nada. Un `pnpm db:seed` con
-`DATABASE_URL` de Neon en el entorno borra comentarios, tareas, proyectos, workspaces y usuarios, sin
-preguntar.
+`assertSafeToReset()` (`src/prisma/seed.ts`) corre antes de `resetDatabase()` y mira el **host de
+`DATABASE_URL`**, no `NODE_ENV`: el accidente realista es lanzar la seed desde local —donde
+`NODE_ENV` vale `development`— con la URL de producción delante. Pasa sin más si el host es
+`localhost`, `127.0.0.1` o `::1`; en cualquier otro caso aborta nombrando el host y exige
+`SEED_ALLOW_REMOTE=1`.
 
-La guarda tiene que mirar el **host de `DATABASE_URL`**, no `NODE_ENV`: el accidente realista es
-lanzar el seed desde local —donde `NODE_ENV` vale `development`— con la URL de producción delante, y
-un chequeo de `NODE_ENV` no lo pararía. Dejar pasar si el host es `localhost`, `127.0.0.1` o `::1`, y
-en cualquier otro caso exigir un `SEED_ALLOW_REMOTE=1` explícito, nombrando en el error el host contra
-el que iba a borrar. Ese mismo flag es la vía para sembrar Neon la primera vez.
+Esa es también la vía para sembrar Neon la primera vez:
 
-### 2. No hay forma de arrancar en producción
+```bash
+SEED_ALLOW_REMOTE=1 DATABASE_URL="<cadena de Neon>" pnpm db:seed
+```
 
-No existe script `build` ni `start`: el único arranque es `tsx watch src/server.ts`, que es modo
-desarrollo. Y `tsconfig.json` tiene `noEmit: true`, así que `tsc` no genera JS. Dos salidas:
+### 2. Arranque en producción: `build` + `start`
 
-- **La corta:** mover `tsx` de `devDependencies` a `dependencies` y añadir
-  `"start": "tsx src/server.ts"`. Funciona, a cambio de ejecutar TypeScript en caliente en producción.
-- **La limpia:** un `tsconfig.build.json` con `noEmit: false` y `outDir`, y `"start": "node dist/server.js"`.
-  Ojo: todos los imports relativos del proyecto llevan extensión `.ts` literal y dependen de
-  `rewriteRelativeImportExtensions`, que solo reescribe `.ts` → `.js` **cuando `tsc` emite de verdad**.
-  Hoy, con `noEmit: true`, ese flag no se ejecuta nunca, así que esta ruta está sin probar.
+- `pnpm build` = `prisma generate && tsc -p tsconfig.build.json` → compila a `dist/`.
+- `pnpm start` = `node dist/server.js`.
 
-Hay que resolverlo sí o sí: sin `start`, Railway no sabe arrancar la aplicación.
+`tsconfig.build.json` extiende el de la raíz con `noEmit: false`, `outDir` y `rootDir`. El de la
+raíz se queda en `noEmit: true` porque allí solo comprueba tipos. Esto importa:
+`rewriteRelativeImportExtensions` solo reescribe el `.ts` literal de los imports relativos a `.js`
+**cuando tsc emite de verdad**, así que la emisión es justamente lo que hace válidas las
+extensiones del código fuente. Verificado: compila, el `dist` arranca y sirve peticiones, y el
+cliente de Prisma generado es TypeScript puro (sin binarios que haya que copiar aparte).
 
-### 3. No hay endpoint de health
+`tsx` se queda en `devDependencies`: producción corre JavaScript ya compilado.
 
-No existe ninguna ruta de health en todo `src/` (`routes/index.ts` solo monta los módulos de dominio).
-Railway, Render y Fly esperan una para decidir si un despliegue está vivo. Un `GET /api/health` que
-devuelva 200 basta; si además comprueba la base de datos, un hipo de Neon tumba el despliegue, así que
-mejor que no toque la base.
+En Railway: build `pnpm build`, start `pnpm start`. `dist/` está en `.gitignore`.
 
-### 4. `CORS_ORIGIN` admite un solo origen
+### 3. Health en `GET /api/health`
 
-Es `z.string().min(1)`, sin `split`, y se usa tal cual en el `cors()` de `src/app.ts` y en el CORS del
-servidor de socket.io. Consecuencia práctica: **los preview deployments de Vercel no podrán hablar con
-la API**, porque cada uno tiene su propia URL. Si se quieren previews funcionales, la variable tiene que
-aceptar una lista separada por comas y pasarse como array (o como función) a las dos configuraciones.
+`src/routes/health.routes.ts` devuelve `200` con `{ status, uptime }`. **No toca la base de datos**:
+la plataforma decide con esta respuesta si el despliegue está vivo, y si consultara Postgres un hipo
+de Neon lo tumbaría sin que al proceso le pase nada.
 
-### 5. El bind del servidor es implícito
+Se monta en `src/app.ts` **antes de `apiLimiter`** y fuera del router de dominio: la plataforma lo
+consulta cada pocos segundos, y gastando cuota de rate limit acabaría recibiendo un `429` y dando el
+despliegue por muerto.
 
-`httpServer.listen(env.PORT)` no pasa host. Funciona, porque Node hace bind a todas las interfaces por
-defecto, pero es la causa número uno de "el despliegue no responde" cuando algo cambia. Dejarlo
-explícito (`listen(env.PORT, "0.0.0.0")`) cuesta nada.
+### 4. `CORS_ORIGIN` sigue admitiendo un solo origen, a propósito
+
+`z.string().min(1)` sin `split`, y se usa tal cual en el `cors()` de `src/app.ts` y en el CORS del
+servidor de socket.io. Solo hay dos entornos —local y la demo del portfolio—, así que un origen por
+entorno es exactamente lo que hace falta, y partir la variable por comas sería configurabilidad que
+nadie usa.
+
+La consecuencia a tener presente: **los preview deployments de Vercel no pueden hablar con la API**,
+porque cada uno tiene su propia URL y el único origen permitido es el de producción. Si alguna vez
+hacen falta previews funcionales, el cambio es parsear la variable como lista y pasar el array a las
+dos configuraciones (las dos lo aceptan sin más).
+
+### 5. El bind del servidor es explícito
+
+`httpServer.listen(env.PORT, "0.0.0.0")` en `src/server.ts`. Node ya hacía bind a todas las
+interfaces por defecto, pero dejarlo implícito es la causa número uno de "el despliegue no
+responde".
+
+## Pasos del primer despliegue
+
+1. **Neon.** Crear el proyecto y copiar la cadena de conexión con `sslmode=require`.
+2. **Migraciones.** `DATABASE_URL="<Neon>" pnpm exec prisma migrate deploy`.
+3. **R2.** Crear el bucket (ver la nota del nombre más abajo), generar el token de API y habilitar
+   el dominio público (`r2.dev` o uno propio) — de ahí sale `S3_PUBLIC_URL_BASE`.
+4. **Railway.** Conectar el repo, build `pnpm build`, start `pnpm start`, health check
+   `/api/health`, y las variables de la tabla de arriba. **Una sola instancia, autoescalado
+   desactivado** (ver más abajo).
+5. **Dominio.** `CNAME` desde `oscaresteve.dev` a Railway para `taskflow-api.oscaresteve.dev`, y
+   `CORS_ORIGIN` apuntando al dominio del frontend. Sin esto el login no funciona (primera sección).
+6. **Semilla.** `SEED_ALLOW_REMOTE=1 DATABASE_URL="<Neon>" pnpm db:seed`.
+7. **Vercel.** `NEXT_PUBLIC_API_URL=https://taskflow-api.oscaresteve.dev/api`.
 
 ## `trust proxy` y el rate limiting
 
@@ -192,5 +218,5 @@ Dos cosas a tener en cuenta:
   solo lectura en el modelo de permisos.
 
 Las dos se resuelven con lo mismo: un **re-seed periódico** (un cron semanal, por ejemplo) que deje la
-demo otra vez al día y limpia. Depende del punto 1 del checklist: hoy el seed no se puede lanzar
-contra producción de forma segura.
+demo otra vez al día y limpia. Ya se puede: el cron necesita `SEED_ALLOW_REMOTE=1` en el entorno,
+que es precisamente la guarda del punto 1.
