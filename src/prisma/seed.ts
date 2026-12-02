@@ -1,4 +1,5 @@
 import { prisma } from "../config/prisma.ts";
+import { env } from "../config/env.ts";
 import { hashPassword } from "../shared/security/password.ts";
 import slugify from "../shared/utils/slugify.ts";
 import { rankBetween } from "../shared/utils/lexorank.ts";
@@ -42,6 +43,21 @@ function dueInDays(days: number): Date {
   const date = daysFromNow(days);
 
   return new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
+}
+
+// El accidente realista no es sembrar con NODE_ENV mal puesto: es lanzar la seed desde local, donde
+// vale "development", con la DATABASE_URL de producción delante. Por eso la guarda mira el host de
+// la URL y no el entorno.
+function assertSafeToReset() {
+  const host = new URL(env.DATABASE_URL).hostname;
+  const isLocal = host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]";
+
+  if (isLocal || process.env["SEED_ALLOW_REMOTE"] === "1") return;
+
+  throw new Error(
+    `La seed borra la base de datos entera, y "${host}" no es local.\n` +
+      `Si de verdad quieres vaciar esa base, relánzala con SEED_ALLOW_REMOTE=1.`,
+  );
 }
 
 // Mismo orden que tests/setup/db.ts: hijos antes que padres por las FKs.
@@ -818,6 +834,8 @@ async function seedLogistica(passwordHash: string, demoId: string) {
 }
 
 async function main() {
+  assertSafeToReset();
+
   console.time("seed");
   await resetDatabase();
 

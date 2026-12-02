@@ -21,7 +21,7 @@ This project uses **pnpm** exclusively (enforced via `devEngines` in `package.js
   - `pnpm exec prisma migrate dev --name <name>` — create/apply a migration in dev.
   - `pnpm exec prisma generate` — regenerate the client into `src/prisma/generated/prisma`.
   - `pnpm exec prisma studio` — browse the dev DB.
-  - `pnpm db:seed` (= `prisma db seed`, configured via `migrations.seed` in `prisma.config.ts`) — wipes the dev DB (same table order as `tests/setup/db.ts`) and recreates the demo dataset. Re-runnable any time (~2s), not run automatically by migrations. See Seed below.
+  - `pnpm db:seed` (= `prisma db seed`, configured via `migrations.seed` in `prisma.config.ts`) — wipes the dev DB (same table order as `tests/setup/db.ts`) and recreates the demo dataset. `assertSafeToReset()` runs first and aborts unless the `DATABASE_URL` host is local or `SEED_ALLOW_REMOTE=1` is set — it checks the host, not `NODE_ENV`, because the realistic accident is running the seed from local against a production URL. Re-runnable any time (~2s), not run automatically by migrations. See Seed below.
   - The `prisma-cli` and `prisma-client-api` skills cover the rest of the CLI/query surface in detail.
 
 ### Required environment variables (`src/config/env.ts`, validated with zod at startup)
