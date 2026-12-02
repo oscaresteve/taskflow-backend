@@ -11,7 +11,8 @@ TaskFlow backend: an Express 5 + TypeScript REST API (project/task management, w
 This project uses **pnpm** exclusively (enforced via `devEngines` in `package.json`) — never suggest `npm`/`npx`/`yarn` commands, including for one-off package runs (`pnpm dlx` instead of `npx`). For a CLI that is already a dependency of the project, such as `prisma`, use `pnpm exec` so it runs the pinned version.
 
 - `pnpm db:up` — start the local infrastructure via Docker Compose, waiting for it to be healthy: `postgres` (dev, `localhost:5432`), `postgres-test` (`localhost:5433`), `minio` (dev file storage, `localhost:9000`, console on `9001`) and `minio-test` (`9002`/`9003`). It then runs the `minio-init`/`minio-test-init` one-shot jobs that create the upload bucket and make it publicly readable — they sit in their own Compose profile precisely so they stay out of `up --wait`, which a container that exits (even successfully) would break. `pnpm db:down` stops everything. Required before `pnpm dev` or `pnpm test`.
-- `pnpm dev` — run the server with hot reload (`tsx watch src/server.ts`). There is no `build` or `start` script (see `docs/despliegue.md` — that's a deployment blocker, not an oversight).
+- `pnpm dev` — run the server with hot reload (`tsx watch src/server.ts`).
+- `pnpm build` (`prisma generate && tsc -p tsconfig.build.json`) — compile to `dist/` for production; `pnpm start` (`node dist/server.js`) runs it. `tsconfig.build.json` only exists to flip `noEmit` off and set `outDir`/`rootDir` — the root `tsconfig.json` stays `noEmit: true` for type-checking, and `rewriteRelativeImportExtensions` is what turns the source's literal `.ts` import extensions into `.js`, so it only happens on a real emit. Deployment steps are in `docs/despliegue.md`.
 - `pnpm demo` (`scripts/demo.sh`) — the setup steps in one command, backend only: copies `.env` from `.env.example` if missing, `pnpm install`, `db:up`, `migrate deploy`, `db:seed`, then `pnpm dev`. **It always seeds, so it wipes the dev database**; use `pnpm db:up && pnpm dev` to start without touching the data. It deliberately knows nothing about the frontend repo.
 - `pnpm test` — run the integration test suite once (`vitest run`); `pnpm test:watch` for watch mode. See Testing below.
 - No lint/format script is configured.
@@ -20,12 +21,12 @@ This project uses **pnpm** exclusively (enforced via `devEngines` in `package.js
   - `pnpm exec prisma migrate dev --name <name>` — create/apply a migration in dev.
   - `pnpm exec prisma generate` — regenerate the client into `src/prisma/generated/prisma`.
   - `pnpm exec prisma studio` — browse the dev DB.
-  - `pnpm db:seed` (= `prisma db seed`, configured via `migrations.seed` in `prisma.config.ts`) — wipes the dev DB (same table order as `tests/setup/db.ts`) and recreates the demo dataset. Re-runnable any time (~2s), not run automatically by migrations. See Seed below.
+  - `pnpm db:seed` (= `prisma db seed`, configured via `migrations.seed` in `prisma.config.ts`) — wipes the dev DB (same table order as `tests/setup/db.ts`) and recreates the demo dataset. `assertSafeToReset()` runs first and aborts unless the `DATABASE_URL` host is local or `SEED_ALLOW_REMOTE=1` is set — it checks the host, not `NODE_ENV`, because the realistic accident is running the seed from local against a production URL. Re-runnable any time (~2s), not run automatically by migrations. See Seed below.
   - The `prisma-cli` and `prisma-client-api` skills cover the rest of the CLI/query surface in detail.
 
 ### Required environment variables (`src/config/env.ts`, validated with zod at startup)
 
-Sixteen, all of them in `.env.example` with working local values (`cp .env.example .env` and the project runs): `DATABASE_URL`, `PORT` (default 3000, but 4000 in `.env.example` because that's what the frontend defaults to), `NODE_ENV` (`development`/`test`/`production`, default `development` — `cookies.ts` derives `secure` from it), `BCRYPT_SALT_ROUNDS` (10–15), `JWT_ACCESS_SECRET` and `JWT_REFRESH_SECRET` (min 32 chars each), `JWT_ACCESS_EXPIRES_IN`, `JWT_REFRESH_EXPIRES_IN`, `CORS_ORIGIN` (a single origin, no list), and seven `S3_*` (`S3_ENDPOINT`, `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_BUCKET_NAME`, `S3_FORCE_PATH_STYLE`, `S3_PUBLIC_URL_BASE`). Production values and the deployment checklist live in `docs/despliegue.md`.
+Twenty, all of them in `.env.example` with working local values (`cp .env.example .env` and the project runs): `DATABASE_URL`, `PORT` (default 3000, but 4000 in `.env.example` because that's what the frontend defaults to), `NODE_ENV` (`development`/`test`/`production`, default `development` — `cookies.ts` derives `secure` from it), `BCRYPT_SALT_ROUNDS` (10–15), `JWT_ACCESS_SECRET` and `JWT_REFRESH_SECRET` (min 32 chars each), `JWT_ACCESS_EXPIRES_IN`, `JWT_REFRESH_EXPIRES_IN`, `CORS_ORIGIN` (a single origin, no list — there are only two environments, local and the portfolio demo), four rate-limit knobs (`RATE_LIMIT_WINDOW_MS`, `RATE_LIMIT_MAX`, `AUTH_RATE_LIMIT_WINDOW_MS`, `AUTH_RATE_LIMIT_MAX`), and seven `S3_*` (`S3_ENDPOINT`, `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_BUCKET_NAME`, `S3_FORCE_PATH_STYLE`, `S3_PUBLIC_URL_BASE`). Production values and the deployment checklist live in `docs/despliegue.md`.
 
 ## Architecture
 
@@ -43,6 +44,8 @@ Each domain lives under `src/modules/<name>/` (`auth`, `users`, `workspaces`, `w
 - `index.ts` — re-exports just the router.
 
 Prisma model/enum types (`Workspace`, `Task`, `WorkspaceRole`, ...) are imported from the single shared `src/shared/types/prisma.types.ts`, which re-exports them from `src/prisma/generated/prisma`. Modules used to each have their own local `types/<name>.types.ts` re-export file; that's been centralized — don't reintroduce a per-module one, add the type/enum to the shared file instead if it's missing.
+
+`GET /api/health` is the one route outside this layout: `src/routes/health.routes.ts` is a bare router mounted in `src/app.ts` **before `apiLimiter`** and outside the domain router. It has no service or repository and deliberately doesn't touch the database — the platform polls it every few seconds to decide whether the deploy is alive, so rate-limiting it would return a `429` and a DB hiccup would take the deploy down.
 
 Routes → controller → service → repository is a one-way dependency chain; don't skip layers (e.g. no calling `prisma` from a controller, no HTTP concerns in a service).
 

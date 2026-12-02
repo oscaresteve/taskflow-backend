@@ -6,3 +6,6 @@ test.db
 test.db-journal
 test.db-shm
 test.db-wal
+
+# Salida de `pnpm build`
+dist

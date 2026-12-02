@@ -10,7 +10,7 @@ Aquí solo está el "cómo", y lo que rompe si se hace de otra forma.
 | Frontend      | Vercel              | `taskflow.oscaresteve.dev`     |
 | Backend       | Railway (o similar) | `taskflow-api.oscaresteve.dev` |
 | Base de datos | Neon                | —                              |
-| Archivos      | Cloudflare R2       | dominio público del bucket     |
+| Archivos      | Neon Object Storage | `<endpoint>/<bucket>`          |
 
 ## El backend necesita un subdominio propio, no la URL de la plataforma
 
@@ -41,7 +41,7 @@ esta tabla es solo lo que cambia en producción.
 
 | Variable                 | Producción                                                       |
 | ------------------------ | ---------------------------------------------------------------- |
-| `DATABASE_URL`           | cadena de conexión de Neon (con `sslmode=require`)               |
+| `DATABASE_URL`           | cadena **directa** de Neon, con `sslmode=verify-full`            |
 | `PORT`                   | lo inyecta la plataforma; no fijarlo a mano                      |
 | `NODE_ENV`               | `production` — **de esto depende `secure` en las cookies**       |
 | `BCRYPT_SALT_ROUNDS`     | `12`                                                             |
@@ -50,88 +50,143 @@ esta tabla es solo lo que cambia en producción.
 | `JWT_ACCESS_EXPIRES_IN`  | `15m`                                                            |
 | `JWT_REFRESH_EXPIRES_IN` | `30d`                                                            |
 | `CORS_ORIGIN`            | `https://taskflow.oscaresteve.dev`                               |
-| `S3_ENDPOINT`            | endpoint S3 de R2 (`https://<account>.r2.cloudflarestorage.com`) |
-| `S3_REGION`              | `auto`                                                           |
-| `S3_ACCESS_KEY_ID`       | token de API de R2                                               |
-| `S3_SECRET_ACCESS_KEY`   | token de API de R2                                               |
-| `S3_BUCKET_NAME`         | nombre del bucket de R2, ver la nota                                          |
-| `S3_FORCE_PATH_STYLE`    | **`false`**                                                      |
-| `S3_PUBLIC_URL_BASE`     | dominio público del bucket                                       |
+| `RATE_LIMIT_WINDOW_MS`   | `900000` (15 min)                                                |
+| `RATE_LIMIT_MAX`         | `600` — ver la nota                                              |
+| `AUTH_RATE_LIMIT_WINDOW_MS` | `900000`                                                      |
+| `AUTH_RATE_LIMIT_MAX`    | `20`                                                             |
+| `S3_ENDPOINT`            | el `AWS_ENDPOINT_URL_S3` que da Neon                             |
+| `S3_REGION`              | la región del bucket, p. ej. `eu-central-1`                      |
+| `S3_ACCESS_KEY_ID`       | credencial de Neon (la misma que respalda la base de datos)      |
+| `S3_SECRET_ACCESS_KEY`   | credencial de Neon                                               |
+| `S3_BUCKET_NAME`         | nombre del bucket de Neon, ver la nota                           |
+| `S3_FORCE_PATH_STYLE`    | **`true`** — Neon exige path-style, igual que MinIO              |
+| `S3_PUBLIC_URL_BASE`     | `${S3_ENDPOINT}/${S3_BUCKET_NAME}`                               |
 
-Tres merecen atención porque son las que se olvidan:
+Cinco merecen atención porque son las que se olvidan:
 
 - **`NODE_ENV=production`.** `cookies.ts` deriva `secure` de aquí (`env.NODE_ENV !== "development"`).
   Si se queda en `development`, las cookies salen sin `Secure` sobre HTTPS.
-- **`S3_FORCE_PATH_STYLE=false`.** En local va a `true` porque MinIO necesita path-style
-  (`host/bucket/key`); R2 usa virtual-hosted-style. Es el valor por defecto del esquema, así que
-  basta con no copiarla del `.env` local.
-- **`S3_PUBLIC_URL_BASE`.** `buildPublicUrl()` en `src/shared/storage/storage.service.ts` compone
-  `${S3_PUBLIC_URL_BASE}/${key}`. El endpoint S3 de R2 **no** sirve objetos públicos: hace falta
-  habilitar el subdominio `r2.dev` del bucket o ponerle un dominio propio. Si se deja apuntando al
-  endpoint S3, todo lo subido sale roto.
+- **`sslmode=verify-full`, y la cadena directa, no la del pooler.** Directa porque `migrate deploy`
+  usa advisory locks, que el pooler en modo transacción no sostiene. Y `verify-full` porque hoy `pg`
+  trata `require` como alias suyo, pero en `pg` v9 pasará a la semántica de libpq, que cifra **sin
+  verificar el certificado**: dejarlo en `require` significa que una actualización de dependencias
+  degrada la conexión en silencio. Ponerlo explícito fija el comportamiento y quita el aviso de
+  arranque.
+- **Los cuatro límites de rate limiting, aunque tengan valor por defecto.** Los defaults del esquema
+  son 100 peticiones por IP cada 15 minutos, pensados para una API que se llama a mano, no para un
+  frontend SPA: una sola pantalla del tablero dispara decenas de peticiones, así que un visitante
+  normal empezaría a ver `429` a los pocos minutos. `600` deja holgura de sobra para alguien que
+  navega y sigue acotando el abuso. El de `auth` va aparte y más bajo (`20`) porque protege de la
+  fuerza bruta, y nadie inicia sesión veinte veces en un cuarto de hora.
+- **`S3_FORCE_PATH_STYLE=true`.** Neon usa path-style (`host/bucket/key`), igual que MinIO en local,
+  así que esta variable vale lo mismo en los dos entornos. Ojo: el valor por defecto del esquema es
+  `false`, así que hay que ponerla explícitamente.
+- **El bucket tiene que declararse `public_read`.** `buildPublicUrl()` en
+  `src/shared/storage/storage.service.ts` compone `${S3_PUBLIC_URL_BASE}/${key}`, y el navegador pide
+  esa URL sin credenciales. Un bucket `private` exige firmar cada lectura, y los avatares saldrían
+  rotos. Da `403 AccessDenied` sobre una URL que, con firma, devuelve el objeto perfectamente: si las
+  subidas van bien pero las imágenes no se ven, es esto y no la URL.
 
-**El nombre del bucket, antes de crearlo.** En local se llama `taskflow-avatars` porque los avatares de
-workspace fueron el primer caso de uso, pero el storage no se queda ahí: los adjuntos de tareas van al
-mismo sitio, y es justamente la razón de haber diseñado la subida con URL prefirmada en vez de un proxy
-por el backend (está en [`decisiones.md`](./decisiones.md)). Al crear el bucket de producción conviene
-darle un nombre que no mienta, tipo `taskflow` o `taskflow-uploads`, porque renombrarlo más tarde
-obliga a mover los objetos y a reescribir las `key` guardadas en base de datos. Los dos entornos no
-tienen por qué coincidir: el nombre viaja en `S3_BUCKET_NAME` y las `key` que guarda la aplicación son
-relativas al bucket.
+La ruta de subida está **verificada contra Neon real**, no solo deducida de la documentación: la URL
+prefirmada de `PutObject` viaja con `content-length` en `X-Amz-SignedHeaders` y Neon la respeta, así
+que `getUploadUrl` no necesita ningún ajuste. Y la propiedad que busca ese diseño se mantiene: un
+`PUT` de un tamaño distinto al firmado se rechaza con un 403, de modo que esos bytes nunca llegan al
+bucket.
+
+**El bucket se llama `taskflow-uploads` en los tres entornos** (`taskflow-uploads-test` para la suite).
+Se llamó `taskflow-avatars` al principio, porque los avatares de workspace fueron el primer caso de uso,
+pero el nombre ya mentía: las `key` son `users/<id>/...` y `workspaces/<id>/...`, es decir, el bucket está
+particionado por la entidad dueña y no por el tipo de contenido, y los adjuntos de tareas entrarán ahí
+mismo como `tasks/<id>/...` — que es justamente la razón de haber diseñado la subida con URL prefirmada
+en vez de un proxy por el backend (está en [`decisiones.md`](./decisiones.md)).
+
+Los entornos no tendrían por qué coincidir, porque el nombre viaja en `S3_BUCKET_NAME` y las `key` son
+relativas al bucket, pero compartirlo es deliberado: `S3_BUCKET_NAME` y `S3_PUBLIC_URL_BASE` tienen así
+la misma forma en local y en producción, por el mismo motivo que `S3_FORCE_PATH_STYLE`. Y conviene
+acertar a la primera: renombrar un bucket con objetos dentro obliga a moverlos y a reescribir las `key`
+guardadas en base de datos.
 
 En el frontend (Vercel) solo hay una variable: `NEXT_PUBLIC_API_URL=https://taskflow-api.oscaresteve.dev/api`.
 El sufijo `/api` va incluido; `src/lib/config/env.ts` deriva de ahí el origen pelado para el socket.
 
-## Checklist antes del primer despliegue
+## Lo que hacía falta en el código (resuelto)
 
-Ninguno de estos cinco puntos está resuelto todavía en el código. Están aquí con la solución concreta
-para no tener que volver a descubrirlos.
+Cuatro de los cinco puntos que bloqueaban el primer despliegue ya están en el código; el quinto se
+cerró decidiendo que no hacía falta. Quedan aquí porque la razón de cada decisión sigue importando.
 
-### 1. El seed borra la base de datos sin ninguna guarda — resolver antes de sembrar producción
+### 1. La seed ya no puede borrar producción por accidente
 
-`main()` llama a `resetDatabase()` (`src/prisma/seed.ts`) sin comprobar nada. Un `pnpm db:seed` con
-`DATABASE_URL` de Neon en el entorno borra comentarios, tareas, proyectos, workspaces y usuarios, sin
-preguntar.
+`assertSafeToReset()` (`src/prisma/seed.ts`) corre antes de `resetDatabase()` y mira el **host de
+`DATABASE_URL`**, no `NODE_ENV`: el accidente realista es lanzar la seed desde local —donde
+`NODE_ENV` vale `development`— con la URL de producción delante. Pasa sin más si el host es
+`localhost`, `127.0.0.1` o `::1`; en cualquier otro caso aborta nombrando el host y exige
+`SEED_ALLOW_REMOTE=1`.
 
-La guarda tiene que mirar el **host de `DATABASE_URL`**, no `NODE_ENV`: el accidente realista es
-lanzar el seed desde local —donde `NODE_ENV` vale `development`— con la URL de producción delante, y
-un chequeo de `NODE_ENV` no lo pararía. Dejar pasar si el host es `localhost`, `127.0.0.1` o `::1`, y
-en cualquier otro caso exigir un `SEED_ALLOW_REMOTE=1` explícito, nombrando en el error el host contra
-el que iba a borrar. Ese mismo flag es la vía para sembrar Neon la primera vez.
+Esa es también la vía para sembrar Neon la primera vez:
 
-### 2. No hay forma de arrancar en producción
+```bash
+SEED_ALLOW_REMOTE=1 DATABASE_URL="<cadena de Neon>" pnpm db:seed
+```
 
-No existe script `build` ni `start`: el único arranque es `tsx watch src/server.ts`, que es modo
-desarrollo. Y `tsconfig.json` tiene `noEmit: true`, así que `tsc` no genera JS. Dos salidas:
+### 2. Arranque en producción: `build` + `start`
 
-- **La corta:** mover `tsx` de `devDependencies` a `dependencies` y añadir
-  `"start": "tsx src/server.ts"`. Funciona, a cambio de ejecutar TypeScript en caliente en producción.
-- **La limpia:** un `tsconfig.build.json` con `noEmit: false` y `outDir`, y `"start": "node dist/server.js"`.
-  Ojo: todos los imports relativos del proyecto llevan extensión `.ts` literal y dependen de
-  `rewriteRelativeImportExtensions`, que solo reescribe `.ts` → `.js` **cuando `tsc` emite de verdad**.
-  Hoy, con `noEmit: true`, ese flag no se ejecuta nunca, así que esta ruta está sin probar.
+- `pnpm build` = `prisma generate && tsc -p tsconfig.build.json` → compila a `dist/`.
+- `pnpm start` = `node dist/server.js`.
 
-Hay que resolverlo sí o sí: sin `start`, Railway no sabe arrancar la aplicación.
+`tsconfig.build.json` extiende el de la raíz con `noEmit: false`, `outDir` y `rootDir`. El de la
+raíz se queda en `noEmit: true` porque allí solo comprueba tipos. Esto importa:
+`rewriteRelativeImportExtensions` solo reescribe el `.ts` literal de los imports relativos a `.js`
+**cuando tsc emite de verdad**, así que la emisión es justamente lo que hace válidas las
+extensiones del código fuente. Verificado: compila, el `dist` arranca y sirve peticiones, y el
+cliente de Prisma generado es TypeScript puro (sin binarios que haya que copiar aparte).
 
-### 3. No hay endpoint de health
+`tsx` se queda en `devDependencies`: producción corre JavaScript ya compilado.
 
-No existe ninguna ruta de health en todo `src/` (`routes/index.ts` solo monta los módulos de dominio).
-Railway, Render y Fly esperan una para decidir si un despliegue está vivo. Un `GET /api/health` que
-devuelva 200 basta; si además comprueba la base de datos, un hipo de Neon tumba el despliegue, así que
-mejor que no toque la base.
+En Railway: build `pnpm build`, start `pnpm start`. `dist/` está en `.gitignore`.
 
-### 4. `CORS_ORIGIN` admite un solo origen
+### 3. Health en `GET /api/health`
 
-Es `z.string().min(1)`, sin `split`, y se usa tal cual en el `cors()` de `src/app.ts` y en el CORS del
-servidor de socket.io. Consecuencia práctica: **los preview deployments de Vercel no podrán hablar con
-la API**, porque cada uno tiene su propia URL. Si se quieren previews funcionales, la variable tiene que
-aceptar una lista separada por comas y pasarse como array (o como función) a las dos configuraciones.
+`src/routes/health.routes.ts` devuelve `200` con `{ status, uptime }`. **No toca la base de datos**:
+la plataforma decide con esta respuesta si el despliegue está vivo, y si consultara Postgres un hipo
+de Neon lo tumbaría sin que al proceso le pase nada.
 
-### 5. El bind del servidor es implícito
+Se monta en `src/app.ts` **antes de `apiLimiter`** y fuera del router de dominio: la plataforma lo
+consulta cada pocos segundos, y gastando cuota de rate limit acabaría recibiendo un `429` y dando el
+despliegue por muerto.
 
-`httpServer.listen(env.PORT)` no pasa host. Funciona, porque Node hace bind a todas las interfaces por
-defecto, pero es la causa número uno de "el despliegue no responde" cuando algo cambia. Dejarlo
-explícito (`listen(env.PORT, "0.0.0.0")`) cuesta nada.
+### 4. `CORS_ORIGIN` sigue admitiendo un solo origen, a propósito
+
+`z.string().min(1)` sin `split`, y se usa tal cual en el `cors()` de `src/app.ts` y en el CORS del
+servidor de socket.io. Solo hay dos entornos —local y la demo del portfolio—, así que un origen por
+entorno es exactamente lo que hace falta, y partir la variable por comas sería configurabilidad que
+nadie usa.
+
+La consecuencia a tener presente: **los preview deployments de Vercel no pueden hablar con la API**,
+porque cada uno tiene su propia URL y el único origen permitido es el de producción. Si alguna vez
+hacen falta previews funcionales, el cambio es parsear la variable como lista y pasar el array a las
+dos configuraciones (las dos lo aceptan sin más).
+
+### 5. El bind del servidor es explícito
+
+`httpServer.listen(env.PORT, "0.0.0.0")` en `src/server.ts`. Node ya hacía bind a todas las
+interfaces por defecto, pero dejarlo implícito es la causa número uno de "el despliegue no
+responde".
+
+## Pasos del primer despliegue
+
+1. **Neon.** Crear el proyecto y copiar la cadena de conexión con `sslmode=require`.
+2. **Migraciones.** `DATABASE_URL="<Neon>" pnpm exec prisma migrate deploy`.
+3. **Object Storage.** Declarar el bucket en `neon.ts` como `public_read` (ver la nota del nombre
+   más abajo) y aplicarlo con `neon deploy`. Las credenciales se sacan con `neon env pull`, que las
+   escribe como `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_ENDPOINT_URL_S3` y `AWS_REGION`:
+   hay que copiarlas a los nombres `S3_*` que usa el proyecto.
+4. **Railway.** Conectar el repo, build `pnpm build`, start `pnpm start`, health check
+   `/api/health`, y las variables de la tabla de arriba. **Una sola instancia, autoescalado
+   desactivado** (ver más abajo).
+5. **Dominio.** `CNAME` desde `oscaresteve.dev` a Railway para `taskflow-api.oscaresteve.dev`, y
+   `CORS_ORIGIN` apuntando al dominio del frontend. Sin esto el login no funciona (primera sección).
+6. **Semilla.** `SEED_ALLOW_REMOTE=1 DATABASE_URL="<Neon>" pnpm db:seed`.
+7. **Vercel.** `NEXT_PUBLIC_API_URL=https://taskflow-api.oscaresteve.dev/api`.
 
 ## `trust proxy` y el rate limiting
 
@@ -159,13 +214,16 @@ enrutarla aparte, y permitir el upgrade a WebSocket.
 
 ## Sobre dormirse y los cold starts
 
-Neon se eligió, entre otras cosas, por no tener _sleep_ ni _cold start_: el proyecto tiene que estar
-siempre disponible en el portfolio. El mismo criterio aplica al backend, y es donde los free tier se
-complican:
+Neon se eligió, entre otras cosas, porque despertar le cuesta nada: el proyecto tiene que estar
+disponible en el portfolio en cualquier momento. Matiz importante, porque es fácil contarlo mal: en el
+plan Free la compute de Neon **sí** escala a cero a los 5 minutos de inactividad, y no es configurable
+hasta el plan Launch. Lo que la salva es la magnitud — el arranque en frío son unos cientos de
+milisegundos, imperceptible al abrir la demo. El mismo criterio aplica al backend, y ahí es donde los
+free tier se complican, porque hablan de otra escala:
 
 - **Render (free):** duerme a los 15 minutos de inactividad y tarda ~50 s en despertar. Un recruiter
-  que abre el enlace y ve una pantalla en blanco medio minuto no vuelve. Contradice justo el motivo por
-  el que se eligió Neon.
+  que abre el enlace y ve una pantalla en blanco medio minuto no vuelve. Son dos órdenes de magnitud
+  por encima del cold start de Neon: es una espera de otra categoría.
 - **Railway:** ya no tiene free tier permanente, solo crédito de prueba; el plan Hobby son unos pocos
   euros al mes.
 - **Fly.io, Koyeb y similares:** tienen asignaciones gratuitas pequeñas que cambian a menudo. Hay que
@@ -192,5 +250,5 @@ Dos cosas a tener en cuenta:
   solo lectura en el modelo de permisos.
 
 Las dos se resuelven con lo mismo: un **re-seed periódico** (un cron semanal, por ejemplo) que deje la
-demo otra vez al día y limpia. Depende del punto 1 del checklist: hoy el seed no se puede lanzar
-contra producción de forma segura.
+demo otra vez al día y limpia. Ya se puede: el cron necesita `SEED_ALLOW_REMOTE=1` en el entorno,
+que es precisamente la guarda del punto 1.

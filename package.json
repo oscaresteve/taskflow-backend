@@ -4,6 +4,8 @@
   "description": "",
   "main": "index.js",
   "scripts": {
+    "build": "prisma generate && tsc -p tsconfig.build.json",
+    "start": "node dist/server.js",
     "test": "vitest run",
     "test:watch": "vitest",
     "dev": "tsx watch src/server.ts",
