@@ -10,7 +10,9 @@ import { setRealtimeServer } from "./socket/realtime.ts";
 const httpServer = createServer(app);
 const io = createSocketServer(httpServer);
 
-httpServer.listen(env.PORT, () => {
+// El host va explícito: Node hace bind a todas las interfaces por defecto, pero dejarlo implícito
+// es la causa número uno de "el despliegue no responde" si algo cambia por debajo.
+httpServer.listen(env.PORT, "0.0.0.0", () => {
   console.clear();
 
   const time = new Date().toLocaleTimeString();
