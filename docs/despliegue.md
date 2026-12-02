@@ -185,13 +185,16 @@ enrutarla aparte, y permitir el upgrade a WebSocket.
 
 ## Sobre dormirse y los cold starts
 
-Neon se eligió, entre otras cosas, por no tener _sleep_ ni _cold start_: el proyecto tiene que estar
-siempre disponible en el portfolio. El mismo criterio aplica al backend, y es donde los free tier se
-complican:
+Neon se eligió, entre otras cosas, porque despertar le cuesta nada: el proyecto tiene que estar
+disponible en el portfolio en cualquier momento. Matiz importante, porque es fácil contarlo mal: en el
+plan Free la compute de Neon **sí** escala a cero a los 5 minutos de inactividad, y no es configurable
+hasta el plan Launch. Lo que la salva es la magnitud — el arranque en frío son unos cientos de
+milisegundos, imperceptible al abrir la demo. El mismo criterio aplica al backend, y ahí es donde los
+free tier se complican, porque hablan de otra escala:
 
 - **Render (free):** duerme a los 15 minutos de inactividad y tarda ~50 s en despertar. Un recruiter
-  que abre el enlace y ve una pantalla en blanco medio minuto no vuelve. Contradice justo el motivo por
-  el que se eligió Neon.
+  que abre el enlace y ve una pantalla en blanco medio minuto no vuelve. Son dos órdenes de magnitud
+  por encima del cold start de Neon: es una espera de otra categoría.
 - **Railway:** ya no tiene free tier permanente, solo crédito de prueba; el plan Hobby son unos pocos
   euros al mes.
 - **Fly.io, Koyeb y similares:** tienen asignaciones gratuitas pequeñas que cambian a menudo. Hay que

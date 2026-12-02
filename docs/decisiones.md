@@ -10,7 +10,7 @@ Quería un stack de backend consolidado, usado en empresas grandes, para que el 
 
 ### Base de datos y ORM: PostgreSQL + Prisma 7
 
-Prisma es un ORM moderno y muy conocido en el ecosistema TypeScript. En producción la base de datos correrá en Neon (ya lo había usado antes): tiene capa gratuita, sin _sleep_ ni _cold start_, algo importante para que el proyecto esté siempre disponible en el portfolio. En local, dos contenedores Postgres separados vía Docker Compose: uno para desarrollo y otro exclusivo para tests, para no machacar los datos de desarrollo cada vez que corre la suite.
+Prisma es un ORM moderno y muy conocido en el ecosistema TypeScript. En producción la base de datos correrá en Neon (ya lo había usado antes): tiene capa gratuita y, aunque en el plan Free la compute escala a cero a los 5 minutos de inactividad, el arranque en frío es de unos cientos de milisegundos — imperceptible al abrir la demo, y a otra escala que los ~50 s que tarda en despertar un backend dormido en un free tier de contenedores. Importa porque el proyecto tiene que estar disponible en el portfolio en cualquier momento. En local, dos contenedores Postgres separados vía Docker Compose: uno para desarrollo y otro exclusivo para tests, para no machacar los datos de desarrollo cada vez que corre la suite.
 
 ### Almacenamiento de archivos: Cloudflare R2 (prod) + MinIO (dev)
 
