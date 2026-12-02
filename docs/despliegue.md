@@ -41,7 +41,7 @@ esta tabla es solo lo que cambia en producción.
 
 | Variable                 | Producción                                                       |
 | ------------------------ | ---------------------------------------------------------------- |
-| `DATABASE_URL`           | cadena de conexión de Neon (con `sslmode=require`)               |
+| `DATABASE_URL`           | cadena **directa** de Neon, con `sslmode=verify-full`            |
 | `PORT`                   | lo inyecta la plataforma; no fijarlo a mano                      |
 | `NODE_ENV`               | `production` — **de esto depende `secure` en las cookies**       |
 | `BCRYPT_SALT_ROUNDS`     | `12`                                                             |
@@ -58,10 +58,16 @@ esta tabla es solo lo que cambia en producción.
 | `S3_FORCE_PATH_STYLE`    | **`true`** — Neon exige path-style, igual que MinIO              |
 | `S3_PUBLIC_URL_BASE`     | `${S3_ENDPOINT}/${S3_BUCKET_NAME}`                               |
 
-Tres merecen atención porque son las que se olvidan:
+Cuatro merecen atención porque son las que se olvidan:
 
 - **`NODE_ENV=production`.** `cookies.ts` deriva `secure` de aquí (`env.NODE_ENV !== "development"`).
   Si se queda en `development`, las cookies salen sin `Secure` sobre HTTPS.
+- **`sslmode=verify-full`, y la cadena directa, no la del pooler.** Directa porque `migrate deploy`
+  usa advisory locks, que el pooler en modo transacción no sostiene. Y `verify-full` porque hoy `pg`
+  trata `require` como alias suyo, pero en `pg` v9 pasará a la semántica de libpq, que cifra **sin
+  verificar el certificado**: dejarlo en `require` significa que una actualización de dependencias
+  degrada la conexión en silencio. Ponerlo explícito fija el comportamiento y quita el aviso de
+  arranque.
 - **`S3_FORCE_PATH_STYLE=true`.** Neon usa path-style (`host/bucket/key`), igual que MinIO en local,
   así que esta variable vale lo mismo en los dos entornos. Ojo: el valor por defecto del esquema es
   `false`, así que hay que ponerla explícitamente.
